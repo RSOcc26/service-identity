@@ -8,10 +8,14 @@ info:
 
     **Status.** Implemented: the operational endpoints, the signed-in user (`/v1/me`),
     platform administration of users (`/v1/admin/users`), companies (`/v1/companies`,
-    `/v1/me/companies`, `/v1/company`) and the gateway's user lookup and membership check.
-    Operations marked `x-status: planned` (memberships and invitations) are the agreed
-    contract-first design: not served yet
-    (they return 404), and their shape may still change until they are implemented.
+    `/v1/me/companies`, `/v1/company`), members and in-app invitations (`/v1/memberships`,
+    `/v1/invitations`, `/v1/me/invitations`) and the gateway's user lookup and membership check.
+
+    **Company roles.** Until Access defines company roles, a membership is `admin` or
+    `member`; the creator of a company is its first admin, and a company always keeps
+    at least one admin. When a deleted user was a company's last admin, its
+    longest-standing member becomes admin; a company left without members is
+    deactivated (soft-deleted) and can no longer be joined.
     Events are specified separately in `docs/asyncapi.yaml`; the token every route
     requires is specified in the shared tenant-context contract
     (`RSOcc26/.github docs/contracts/tenant-context.md`).
@@ -55,9 +59,9 @@ tags:
   - name: companies
     description: "Companies (tenants). Tenant-scoped routes take the company from the context's `tid`."
   - name: memberships
-    description: "Planned: who belongs to a company. Company roles and permissions live in Access."
+    description: "Who belongs to a company, with an interim `admin` / `member` role until Access defines company roles."
   - name: invitations
-    description: "Planned: inviting people into a company by email (ADR-0002: the Keycloak account is linked on acceptance)."
+    description: "In-app invitations of users who already have an account; no email is sent."
 
 paths:
   /health/live:
@@ -428,9 +432,11 @@ paths:
   /v1/memberships:
     get:
       operationId: listMemberships
-      x-status: planned
-      summary: (Planned) Members of the current company
+      summary: Members of the current company
+      description: Any member may list them. Deleted users appear with `null` name and email.
       tags: [memberships]
+      security:
+        - tenantContext: []
       parameters:
         - { name: status, in: query, schema: { type: string, enum: [active, inactive, all], default: active } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
@@ -448,21 +454,51 @@ paths:
                   total: { type: integer }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /v1/memberships/{userId}:
     parameters:
       - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      operationId: setMemberRole
+      summary: Change a member's role
+      description: Company admins only. The last admin cannot be demoted (409).
+      tags: [memberships]
+      security:
+        - tenantContext: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [role]
+              properties: { role: { type: string, enum: [admin, member] } }
+      responses:
+        "200":
+          description: The member.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Membership" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
     delete:
       operationId: removeMembership
-      x-status: planned
-      summary: (Planned) Remove a member, or leave the company
+      summary: Remove a member, or leave the company
       description: |
         Deactivates the membership (the row stays, `status: inactive`) and publishes
         `identity.membership.removed` (`reason: removed-by-admin`, or `left` when the
-        user removes themselves). Removing someone else requires a company role from
-        Access. The last active member cannot leave (409). Idempotent.
+        user removes themselves). Removing someone else requires the admin role. The
+        last admin cannot leave or be removed (409). Idempotent.
       tags: [memberships]
+      security:
+        - tenantContext: []
       responses:
         "204": { description: "Removed, or already inactive." }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -470,9 +506,11 @@ paths:
   /v1/invitations:
     get:
       operationId: listInvitations
-      x-status: planned
-      summary: (Planned) Open invitations of the current company
+      summary: Pending invitations of the current company
+      description: Company admins only.
       tags: [invitations]
+      security:
+        - tenantContext: []
       responses:
         "200":
           description: Pending invitations.
@@ -483,13 +521,14 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
     post:
       operationId: createInvitation
-      x-status: planned
-      summary: (Planned) Invite someone by email
+      summary: Invite an existing user by email
       description: |
-        Requires a company role from Access. The invitation expires after 7 days. The
-        email is sent through the platform's mail service (needs SMTP, not set up yet).
-        Inviting an existing member is a 409.
+        Company admins only. Only users who already have a CompanyCentral account can be
+        invited (404 otherwise); they see the invitation in the app. A member, or a user
+        with a pending invitation, is a 409. No email is sent.
       tags: [invitations]
+      security:
+        - tenantContext: []
       requestBody:
         required: true
         content:
@@ -508,40 +547,52 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
   /v1/invitations/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     delete:
       operationId: revokeInvitation
-      x-status: planned
-      summary: (Planned) Revoke an invitation
+      summary: Revoke a pending invitation
+      description: Company admins only.
       tags: [invitations]
+      security:
+        - tenantContext: []
       responses:
-        "204": { description: "Revoked, or no longer pending." }
+        "204": { description: "Revoked." }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-  /v1/invitations/accept:
+  /v1/me/invitations:
+    get:
+      operationId: listMyInvitations
+      summary: Invitations to the signed-in user
+      description: Pending invitations from every company. Needs no company.
+      tags: [invitations]
+      security:
+        - tenantContext: []
+      responses:
+        "200":
+          description: The user's pending invitations.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/MyInvitation" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/me/invitations/{id}/accept:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     post:
       operationId: acceptInvitation
-      x-status: planned
-      summary: (Planned) Accept an invitation
+      summary: Accept an invitation
       description: |
-        The signed-in user accepts with the token from the email. The user's
-        **verified** email must equal the invited email (otherwise 403). Creates the
-        membership and publishes `identity.membership.added` (`via: invitation`).
-        Needs no company.
+        Adds the user to the company as a `member` (or reactivates a former membership)
+        and publishes `identity.membership.added` (`via: invitation`). Needs no company.
       tags: [invitations]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [token]
-              properties: { token: { type: string, minLength: 20, maxLength: 200 } }
+      security:
+        - tenantContext: []
       responses:
         "200":
           description: The company the user joined.
@@ -551,8 +602,23 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { description: "Unknown, expired or revoked invitation.", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
-        "409": { $ref: "#/components/responses/Conflict" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/me/invitations/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      operationId: declineInvitation
+      summary: Decline an invitation
+      description: Needs no company.
+      tags: [invitations]
+      security:
+        - tenantContext: []
+      responses:
+        "204": { description: "Declined." }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/internal/memberships/check:
     get:
       operationId: checkMembership
@@ -596,7 +662,7 @@ components:
       description: The caller lacks the required role, or the action is not allowed.
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
     NotFound:
-      description: No such user or company (or, for the internal lookup, no such subject).
+      description: No such user, company, member or pending invitation (or, for the internal lookup, no such subject).
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
     PayloadTooLarge:
       description: The request body exceeds the size limit.
@@ -605,7 +671,7 @@ components:
       description: The request body is not `application/json`.
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
     Conflict:
-      description: The email belongs to another account, the user is deleted, or was deleted meanwhile.
+      description: The email belongs to another account, the user is deleted or was deleted meanwhile, the user is already a member or invited, or the company would be left without an admin.
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
     Unavailable:
       description: The identity provider is unreachable; nothing was changed.
@@ -713,23 +779,35 @@ components:
         joinedAt: { type: string, format: date-time }
     Membership:
       type: object
-      description: "Planned. Deleted users appear with `null` names and email."
-      required: [userId, status, joinedAt]
+      description: Deleted users appear with `null` names and email.
+      required: [userId, role, status, joinedAt]
       properties:
         userId: { type: string, format: uuid }
+        role: { type: string, enum: [admin, member] }
         displayName: { type: [string, "null"] }
         email: { type: [string, "null"], format: email }
         status: { type: string, enum: [active, inactive] }
         joinedAt: { type: string, format: date-time }
     Invitation:
       type: object
-      description: "Planned. The acceptance token is only in the email, never in API responses."
-      required: [id, email, status, expiresAt, createdAt]
+      description: A pending invitation, as seen by company admins.
+      required: [id, userId, status, createdAt]
       properties:
         id: { type: string, format: uuid }
-        email: { type: string, format: email }
-        status: { type: string, enum: [pending, accepted, revoked, expired] }
-        expiresAt: { type: string, format: date-time }
+        userId: { type: string, format: uuid }
+        displayName: { type: [string, "null"] }
+        email: { type: [string, "null"], format: email }
+        status: { type: string, enum: [pending, accepted, declined, revoked] }
+        createdAt: { type: string, format: date-time }
+    MyInvitation:
+      type: object
+      description: An invitation to the signed-in user.
+      required: [id, companyId, companyName, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        companyId: { type: string, format: uuid }
+        companyName: { type: string }
+        invitedBy: { type: [string, "null"], description: "Display name of the admin who invited; null if that user was deleted." }
         createdAt: { type: string, format: date-time }
     Problem:
       type: object

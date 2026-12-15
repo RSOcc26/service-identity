@@ -58,6 +58,8 @@ channels:
         $ref: '#/components/messages/UserDeleted'
       companyCreated:
         $ref: '#/components/messages/CompanyCreated'
+      companyDeactivated:
+        $ref: '#/components/messages/CompanyDeactivated'
       membershipAdded:
         $ref: '#/components/messages/MembershipAdded'
       membershipRemoved:
@@ -91,6 +93,13 @@ operations:
     summary: A company (tenant) was created.
     messages:
       - $ref: '#/channels/identityEvents/messages/companyCreated'
+  publishCompanyDeactivated:
+    action: send
+    channel:
+      $ref: '#/channels/identityEvents'
+    summary: A company was deactivated.
+    messages:
+      - $ref: '#/channels/identityEvents/messages/companyDeactivated'
   publishMembershipAdded:
     action: send
     channel:
@@ -102,8 +111,7 @@ operations:
     action: send
     channel:
       $ref: '#/channels/identityEvents'
-    summary: A membership was deactivated. Planned.
-    x-status: planned
+    summary: A membership was deactivated.
     messages:
       - $ref: '#/channels/identityEvents/messages/membershipRemoved'
 
@@ -177,6 +185,22 @@ components:
             type: string
             format: uuid
             description: The company ID.
+    CompanyDeactivated:
+      name: identity.company.deactivated
+      title: Company deactivated
+      summary: The company's last member was deleted, so the company was deactivated (soft-deleted).
+      description: |
+        The company and its ID stay, but it has no members and its pending
+        invitations were revoked; nobody can work in it. Consumers stop work for
+        this tenant and keep its data. `tenantId` equals `data.companyId`.
+      payload:
+        $ref: '#/components/schemas/CompanyDeactivated'
+      bindings:
+        kafka:
+          key:
+            type: string
+            format: uuid
+            description: The company ID.
     MembershipAdded:
       name: identity.membership.added
       title: Membership added
@@ -193,8 +217,7 @@ components:
     MembershipRemoved:
       name: identity.membership.removed
       title: Membership removed
-      summary: A membership was deactivated. Planned.
-      x-status: planned
+      summary: A membership was deactivated.
       description: |
         Published when an admin removes a member, the user leaves, or the user
         is deleted (one event per company). Access revokes the user's roles in
@@ -308,6 +331,30 @@ components:
                   type: string
                   format: uuid
                   description: The user who created the company and became its first member.
+
+    CompanyDeactivated:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: identity.company.deactivated
+            version:
+              const: 1
+            tenantId:
+              type: string
+              format: uuid
+            data:
+              type: object
+              additionalProperties: false
+              required: [companyId, reason]
+              properties:
+                companyId:
+                  type: string
+                  format: uuid
+                reason:
+                  enum: [no-members]
+                  description: Why the company was deactivated; the last member's account was deleted.
 
     MembershipAdded:
       allOf:
