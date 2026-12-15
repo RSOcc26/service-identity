@@ -15,6 +15,8 @@ test('remove: anonymizes, deactivates memberships, records the event and queues 
     [/FROM users WHERE id = \$1/, () => [ana]],
     [/UPDATE users SET status = 'deleted'/, () => [{ ...ana, status: 'deleted' }]],
     [/SELECT tenant_id FROM memberships/, () => [{ tenant_id: 't1' }, { tenant_id: 't2' }]],
+    // Both companies keep an admin
+    [/bool_or/, () => [{ user_id: 'u2', hasAdmin: true }]],
   ]);
   await createUserService({ db, idp: {}, logger: silentLogger }).remove('u1', { actorId: 'admin', correlationId: 'r1' });
 
@@ -32,6 +34,10 @@ test('remove: anonymizes, deactivates memberships, records the event and queues 
   assert.deepEqual(event.params[2].data, { userId: 'u1', reason: 'deleted-by-admin' });
   assert.equal(event.params[2].correlationId, 'r1');
   assert.deepEqual(db.statements(/INSERT INTO idp_tasks/)[0].params, ['delete-account', 'kc-1']);
+  // One removal per company, so the gateway and Access can drop that membership
+  const removed = db.statements(/INSERT INTO outbox/).slice(1).map((q) => q.params[2]);
+  assert.deepEqual(removed.map((e) => [e.type, e.tenantId, e.data.reason]),
+    [['identity.membership.removed', 't1', 'user-deleted'], ['identity.membership.removed', 't2', 'user-deleted']]);
 });
 
 test('remove: refuses to delete your own account; unknown users are 404; deleted users are a no-op', async () => {

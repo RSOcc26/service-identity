@@ -7,6 +7,7 @@ import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
 import { createUserService } from '../../src/domain/users.js';
 import { createCompanyService } from '../../src/domain/companies.js';
+import { createMemberService } from '../../src/domain/members.js';
 import { fakeDb, silentLogger } from './fake-db.js';
 
 // The events this service writes must match its AsyncAPI contract (docs/asyncapi.yaml)
@@ -68,6 +69,41 @@ test('the company events written by the code match the contract', async () => {
   await createCompanyService({ db }).create({ name: 'Kovinarstvo' }, { userId: ana.id, correlationId: 'req-3' });
   const events = outboxPayloads(db);
   assert.deepEqual(events.map((e) => e.type), ['identity.company.created', 'identity.membership.added']);
+  for (const event of events) assertValid(schemaFor(event.type), event);
+});
+
+test('the membership events of leaving, removal and accepting an invitation match the contract', async () => {
+  const tenant = '0192f8e0-0000-7000-8000-0000000000c1';
+  const admin = '0192f8e0-0000-7000-8000-0000000000aa';
+  const db = fakeDb([
+    [/SELECT role, status FROM memberships/, () => [{ role: 'admin', status: 'active' }]],
+    [/role = 'admin' AND status = 'active' FOR UPDATE/, () => [{ user_id: admin }, { user_id: 'other' }]],
+    [/UPDATE memberships SET status = 'inactive'/, () => [{}]],
+    [/UPDATE invitations SET status/, () => [{ tenantId: tenant }]],
+    [/INSERT INTO memberships/, () => [{ joinedAt: new Date() }]],
+    [/SELECT name FROM companies/, () => [{ name: 'Kovinarstvo' }]],
+    [/FROM users WHERE id = \$1 AND status = 'active' FOR SHARE/, () => [{}]],
+  ]);
+  const service = createMemberService({ db });
+  await service.remove(tenant, ana.id, { actorId: admin, correlationId: 'r1' });
+  await service.remove(tenant, admin, { actorId: admin, correlationId: 'r2' });
+  await service.accept(ana.id, '0192f8e0-0000-7000-8000-0000000000e1', { correlationId: 'r3' });
+  const events = outboxPayloads(db);
+  assert.deepEqual(events.map((e) => [e.type, e.data.reason ?? e.data.via]),
+    [['identity.membership.removed', 'removed-by-admin'], ['identity.membership.removed', 'left'], ['identity.membership.added', 'invitation']]);
+  for (const event of events) assertValid(schemaFor(event.type), event);
+});
+
+test('deleting a company\'s last member publishes a deactivation that matches the contract', async () => {
+  const tenant = '0192f8e0-0000-7000-8000-0000000000c1';
+  const db = fakeDb([
+    [/FROM users WHERE id = \$1/, () => [ana]],
+    [/UPDATE users SET status = 'deleted'/, () => [{ ...ana, status: 'deleted' }]],
+    [/SELECT tenant_id FROM memberships/, () => [{ tenant_id: tenant }]],
+  ]);
+  await createUserService({ db, idp: {}, logger: silentLogger }).remove(ana.id, { actorId: 'admin', correlationId: 'r4' });
+  const events = outboxPayloads(db);
+  assert.deepEqual(events.map((e) => e.type), ['identity.user.deleted', 'identity.membership.removed', 'identity.company.deactivated']);
   for (const event of events) assertValid(schemaFor(event.type), event);
 });
 
