@@ -8,9 +8,9 @@ See the [architecture](https://github.com/RSOcc26/.github/blob/main/docs/archite
 [RSOcc26 organization](https://github.com/RSOcc26) for the other services.
 
 > **Status:** first slice. Implemented: `/v1/me`, platform-admin user
-> administration, the Keycloak Admin API adapter, outbox relay, Keycloak task
-> worker and reconciliation. Companies, memberships and invitations have tables
-> but no API yet; the resources and events marked planned below are not built.
+> administration, companies and the gateway's membership check, the Keycloak
+> Admin API adapter, outbox relay, Keycloak task worker and reconciliation.
+> Managing memberships and invitations is not built yet (marked planned below).
 
 ## Responsibilities
 
@@ -86,7 +86,7 @@ resources are added contract-first, together with their implementation.
 | API docs | `/api-docs`, the OpenAPI document |
 
 Resources (through the gateway as `/api/identity/v1/...`). Implemented: Me,
-Admin users and the internal subject lookup; the rest is planned:
+Admin users, Companies and the internal lookups; the rest is planned:
 
 | Resource | Path | Purpose |
 |---|---|---|
@@ -94,23 +94,22 @@ Admin users and the internal subject lookup; the rest is planned:
 | Admin users | `/v1/admin/users[/{id}]` | Platform admins: list, get, patch, delete (anonymize) (**implemented**) |
 | Subject lookup | `/v1/internal/users/by-subject/{sub}` | Internal, for the gateway: resolve the OIDC subject to a user (**implemented**) |
 | Users | `/v1/users` | Read and update the current user and users of a company |
-| Companies | `/v1/companies` | Create a company; read and update its details |
+| Companies | `POST /v1/companies`, `GET /v1/me/companies`, `GET`/`PATCH /v1/company` | Create a company (the creator becomes a member), list your companies, read and rename the current company (from `tid`) (**implemented**) |
 | Memberships | `/v1/companies/{companyId}/memberships` | List, add, deactivate members |
 | Invitations | `/v1/companies/{companyId}/invitations` | Invite by e-mail, accept, revoke |
-| Membership check | `/v1/internal/memberships/check` | Internal, for the gateway: is the user an active member? |
+| Membership check | `/v1/internal/memberships/check` | Internal, for the gateway: is the user an active member? (**implemented**) |
 
 ## Events
 
 Published through the transactional outbox to the `identity.events` Kafka
 topic, keyed by aggregate ID. Consumers are idempotent
 ([architecture](https://github.com/RSOcc26/.github/blob/main/docs/architecture.md#5-asynchronous-communication-events)).
-Published now: `identity.user.updated` and `identity.user.deleted` (see
+Published now: `identity.user.updated`, `identity.user.deleted`,
+`identity.company.created` and `identity.membership.added` (see
 [docs/events.md](docs/events.md)). Planned:
 
 | Direction | Event | Description |
 |---|---|---|
-| Publishes | `identity.company.created` | A company was created |
-| Publishes | `identity.membership.added` | A user became a member of a company |
 | Publishes | `identity.membership.removed` | A membership was deactivated |
 | Publishes | `identity.invitation.accepted` | An invitation was accepted |
 
