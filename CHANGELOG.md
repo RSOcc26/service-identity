@@ -37,6 +37,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
   `deleted_at`; `outbox` and `idp_tasks` tables.
 - Container image (`Dockerfile`, non-root, runtime dependencies and migrations
   only), published to `ghcr.io/rsocc26/service-identity` by CI on merge to `main`.
+- Companies: `POST /v1/companies` (the creator becomes the first active member),
+  `GET /v1/me/companies`, and `GET`/`PATCH /v1/company` for the company in the
+  context's `tid`; any active member may rename it until Access defines roles.
+  Publishes `identity.company.created` and `identity.membership.added`.
+- `GET /v1/internal/memberships/check` for the gateway: `{ active }`, also for
+  unknown users and companies.
 
 ### Changed
 

@@ -11,7 +11,7 @@ collectDefaultMetrics();
 // Builds the Fastify app
 // `users` is the account service (src/domain/users.js), or a function that
 // builds it from the app's logger
-export const buildApp = ({ db, verifyToken, users, ...opts } = {}) => {
+export const buildApp = ({ db, verifyToken, users, companies, ...opts } = {}) => {
   // Unknown fields are rejected, not silently dropped
   // The request ID comes from the gateway's X-Request-Id, so logs correlate
   const app = Fastify({ ajv: { customOptions: { removeAdditional: false } }, genReqId: genRequestId, ...opts });
@@ -43,6 +43,6 @@ export const buildApp = ({ db, verifyToken, users, ...opts } = {}) => {
     }
   });
   app.get('/metrics', async (req, reply) => reply.type(register.contentType).send(await register.metrics()));
-  app.register(v1, { prefix: '/v1', verifyToken, users: userService });
+  app.register(v1, { prefix: '/v1', verifyToken, users: userService, companies });
   return app;
 };

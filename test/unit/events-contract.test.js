@@ -6,6 +6,7 @@ import { parse } from 'yaml';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
 import { createUserService } from '../../src/domain/users.js';
+import { createCompanyService } from '../../src/domain/companies.js';
 import { fakeDb, silentLogger } from './fake-db.js';
 
 // The events this service writes must match its AsyncAPI contract (docs/asyncapi.yaml)
@@ -55,6 +56,19 @@ test('the update event written by the code matches the contract', async () => {
     .update(ana.id, { givenName: 'Ana' }, { correlationId: 'req-2' });
   const [event] = outboxPayloads(db);
   assertValid(schemaFor(event.type), event);
+});
+
+test('the company events written by the code match the contract', async () => {
+  const id = '0192f8e0-0000-7000-8000-0000000000c1';
+  const db = fakeDb([
+    [/FROM users WHERE id = \$1 AND status = 'active' FOR SHARE/, () => [{}]],
+    [/SELECT uuidv7\(\)/, () => [{ id }]],
+    [/INSERT INTO companies/, () => [{ id, name: 'Kovinarstvo', createdAt: new Date() }]],
+  ]);
+  await createCompanyService({ db }).create({ name: 'Kovinarstvo' }, { userId: ana.id, correlationId: 'req-3' });
+  const events = outboxPayloads(db);
+  assert.deepEqual(events.map((e) => e.type), ['identity.company.created', 'identity.membership.added']);
+  for (const event of events) assertValid(schemaFor(event.type), event);
 });
 
 test('every event type the code can publish is in the contract', () => {

@@ -7,9 +7,10 @@ info:
     Contract for `service-identity`.
 
     **Status.** Implemented: the operational endpoints, the signed-in user (`/v1/me`),
-    platform administration of users (`/v1/admin/users`) and the gateway's user lookup.
-    Operations marked `x-status: planned` (companies, memberships, invitations and the
-    gateway's membership check) are the agreed contract-first design: not served yet
+    platform administration of users (`/v1/admin/users`), companies (`/v1/companies`,
+    `/v1/me/companies`, `/v1/company`) and the gateway's user lookup and membership check.
+    Operations marked `x-status: planned` (memberships and invitations) are the agreed
+    contract-first design: not served yet
     (they return 404), and their shape may still change until they are implemented.
     Events are specified separately in `docs/asyncapi.yaml`; the token every route
     requires is specified in the shared tenant-context contract
@@ -52,7 +53,7 @@ tags:
   - name: internal
     description: Service-to-service calls; never routed by the gateway.
   - name: companies
-    description: "Planned: companies (tenants). Tenant-scoped routes take the company from the context's `tid`."
+    description: "Companies (tenants). Tenant-scoped routes take the company from the context's `tid`."
   - name: memberships
     description: "Planned: who belongs to a company. Company roles and permissions live in Access."
   - name: invitations
@@ -336,10 +337,11 @@ paths:
   /v1/me/companies:
     get:
       operationId: listMyCompanies
-      x-status: planned
-      summary: (Planned) Companies of the signed-in user
+      summary: Companies of the signed-in user
       description: The companies the user is an active member of, for the company switcher. Needs no company.
       tags: [companies]
+      security:
+        - tenantContext: []
       responses:
         "200":
           description: The user's companies.
@@ -347,16 +349,18 @@ paths:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/MyCompany" } }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /v1/companies:
     post:
       operationId: createCompany
-      x-status: planned
-      summary: (Planned) Create a company
+      summary: Create a company
       description: |
         Creates a company; the creator becomes its first active member.
         Publishes `identity.company.created` and `identity.membership.added`
         (`via: company-created`). Needs no company.
       tags: [companies]
+      security:
+        - tenantContext: []
       requestBody:
         required: true
         content:
@@ -375,13 +379,15 @@ paths:
               schema: { $ref: "#/components/schemas/Company" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /v1/company:
     get:
       operationId: getCompany
-      x-status: planned
-      summary: (Planned) The current company
+      summary: The current company
       description: The company in the context's `tid`.
       tags: [companies]
+      security:
+        - tenantContext: []
       responses:
         "200":
           description: The company.
@@ -389,12 +395,17 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Company" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
     patch:
       operationId: updateCompany
-      x-status: planned
-      summary: (Planned) Rename the current company
-      description: Requires a company role from Access that allows managing the company (to be defined there).
+      summary: Rename the current company
+      description: |
+        Any active member may rename the company for now; it will require a company
+        role from Access that allows managing the company (to be defined there).
       tags: [companies]
+      security:
+        - tenantContext: []
       requestBody:
         required: true
         content:
@@ -413,6 +424,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/memberships:
     get:
       operationId: listMemberships
@@ -544,14 +556,15 @@ paths:
   /v1/internal/memberships/check:
     get:
       operationId: checkMembership
-      x-status: planned
-      summary: (Planned) Is this user an active member of this company? (gateway only)
+      summary: Is this user an active member of this company? (gateway only)
       description: |
         The gateway calls it before forwarding any tenant-scoped request and caches the
         answer for `MEMBERSHIP_CACHE_TTL_SECONDS`, invalidated by `identity.membership.*`
         events. Requires a gateway service context (`svc: gateway`). Answers 200 for
-        "not a member" too, so the gateway can cache it; 404 is reserved for an unknown user.
+        "not a member" (including an unknown user or company) too, so the gateway can cache it.
       tags: [internal]
+      security:
+        - tenantContext: []
       parameters:
         - { name: userId, in: query, required: true, schema: { type: string, format: uuid } }
         - { name: tenantId, in: query, required: true, schema: { type: string, format: uuid } }
@@ -569,7 +582,6 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
 components:
   responses:
     BadRequest:
@@ -584,7 +596,7 @@ components:
       description: The caller lacks the required role, or the action is not allowed.
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
     NotFound:
-      description: No such user (or, for the internal lookup, no such subject).
+      description: No such user or company (or, for the internal lookup, no such subject).
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
     PayloadTooLarge:
       description: The request body exceeds the size limit.
@@ -611,7 +623,7 @@ components:
         identity provider's issuer and subject (`idp_iss`, `idp_sub`), `email`,
         `email_verified`, `name`, `given_name`, `family_name`, the
         CompanyCentral user ID (`sub`, once the user exists), platform `roles`
-        and the correlation ID (`rid`); tenant-scoped routes will add the
+        and the correlation ID (`rid`); tenant-scoped routes add the
         tenant ID (`tid`). Gateway service calls carry `svc: gateway` instead
         of a user.
         Browsers never send it; the gateway replaces their access token with it.
@@ -686,7 +698,6 @@ components:
                 type: string
     Company:
       type: object
-      description: "Planned."
       required: [id, name, createdAt]
       properties:
         id: { type: string, format: uuid, description: "The tenant ID." }
@@ -694,7 +705,7 @@ components:
         createdAt: { type: string, format: date-time }
     MyCompany:
       type: object
-      description: "Planned: a company as listed for the signed-in user."
+      description: A company as listed for the signed-in user; `joinedAt` is when the membership started.
       required: [id, name, joinedAt]
       properties:
         id: { type: string, format: uuid }

@@ -4,6 +4,7 @@ import { migrate } from './data/migrate.js';
 import { createVerifier } from './api/auth.js';
 import { createKeycloakAdmin } from './idp/keycloak.js';
 import { createUserService } from './domain/users.js';
+import { createCompanyService } from './domain/companies.js';
 import { createKafkaPublisher, relayOutbox } from './events/relay.js';
 import { runIdpTasks } from './jobs/idp-tasks.js';
 import { reconcile } from './jobs/reconcile.js';
@@ -39,6 +40,7 @@ const app = buildApp({
   }),
   logger: { level: env.LOG_LEVEL ?? 'info' },
   users: (logger) => createUserService({ db, idp, logger }),
+  companies: createCompanyService({ db }),
 });
 const { users } = app;
 

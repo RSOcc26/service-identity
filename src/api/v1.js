@@ -4,11 +4,12 @@ import { IdpUnavailableError } from '../idp/keycloak.js';
 import { sendProblem as problem } from './problem.js';
 
 // The pattern rejects the urn:uuid: form that the uuid format allows but PostgreSQL does not
-const userId = { type: 'string', format: 'uuid', pattern: '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$' };
+const uuid = { type: 'string', format: 'uuid', pattern: '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$' };
 const name = { type: 'string', minLength: 1, maxLength: 100, pattern: '\\S' };
+const companyBody = { type: 'object', additionalProperties: false, properties: { name: { ...name, maxLength: 200 } } };
 
 // Version 1 API routes; every route requires the gateway's tenant context
-export const v1 = async (app, { verifyToken, users }) => {
+export const v1 = async (app, { verifyToken, users, companies }) => {
   app.addHook('onRequest', async (req, reply) => {
     try {
       req.claims = await verifyToken(req.headers.authorization?.replace(/^Bearer /, ''));
@@ -76,12 +77,12 @@ export const v1 = async (app, { verifyToken, users }) => {
       return { items: items.map(toUser), total };
     });
 
-    admin.get('/users/:id', { schema: { params: { type: 'object', properties: { id: userId } } } },
+    admin.get('/users/:id', { schema: { params: { type: 'object', properties: { id: uuid } } } },
       async (req) => toUser(await users.get(req.params.id)));
 
     admin.patch('/users/:id', {
       schema: {
-        params: { type: 'object', properties: { id: userId } },
+        params: { type: 'object', properties: { id: uuid } },
         body: {
           type: 'object',
           additionalProperties: false,
@@ -91,12 +92,43 @@ export const v1 = async (app, { verifyToken, users }) => {
       },
     }, async (req) => toUser(await users.update(req.params.id, req.body, ctx(req))));
 
-    admin.delete('/users/:id', { schema: { params: { type: 'object', properties: { id: userId } } } },
+    admin.delete('/users/:id', { schema: { params: { type: 'object', properties: { id: uuid } } } },
       async (req, reply) => {
         await users.remove(req.params.id, ctx(req));
         return reply.code(204).send();
       });
   }, { prefix: '/admin' });
+
+  // Companies act for an existing user (sub); /company is the tenant the gateway validated (tid)
+  app.register(async (member) => {
+    member.addHook('preHandler', async (req, reply) => {
+      if (!req.claims.sub) return problem(reply, 403, 'Forbidden');
+    });
+
+    member.get('/me/companies', async (req) => companies.listMine(req.claims.sub));
+
+    member.post('/companies', { schema: { body: { ...companyBody, required: ['name'] } } }, async (req, reply) => {
+      const company = await companies.create(req.body, { userId: req.claims.sub, correlationId: req.claims.rid });
+      return reply.code(201).header('location', '/v1/company').send(company);
+    });
+
+    member.get('/company', async (req) => companies.get(req.claims.tid));
+
+    member.patch('/company', { schema: { body: { ...companyBody, minProperties: 1 } } },
+      async (req) => companies.update(req.claims.tid, req.body));
+  });
+
+  // Gateway-only: is the user an active member of the company? "No" is a 200 too, so it can be cached
+  app.get('/internal/memberships/check', {
+    schema: {
+      querystring: {
+        type: 'object', additionalProperties: false, required: ['userId', 'tenantId'], properties: { userId: uuid, tenantId: uuid },
+      },
+    },
+  }, async (req, reply) => {
+    if (req.claims.svc !== 'gateway') return problem(reply, 403, 'Forbidden');
+    return { active: await companies.isMember(req.query) };
+  });
 
   // Gateway-only: resolves a provider subject to the CompanyCentral user
   app.get('/internal/users/by-subject/:sub', async (req, reply) => {

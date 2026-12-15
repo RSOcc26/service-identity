@@ -6,13 +6,16 @@
 
 Published to `identity.events` through the transactional outbox (architecture
 §5): the event is written in the same transaction as the change and published
-by the relay, so delivery is at-least-once. The message key is the user ID.
+by the relay, so delivery is at-least-once. The message key is the user ID,
+or the company ID for company events.
 Events carry IDs only, never personal data.
 
-Envelope fields: `id`, `type`, `version`, `occurredAt`, `tenantId` (`null` for
-user events), `correlationId`, `producer` (`service-identity`), `data`.
+Envelope fields: `id`, `type`, `version`, `occurredAt`, `tenantId` (the
+company; `null` for user events), `correlationId`, `producer` (`service-identity`), `data`.
 
 | Type | Version | `data` | Meaning |
 |---|---|---|---|
 | `identity.user.updated` | 1 | `{ userId }` | The user's email or names changed (admin edit, sign-in or reconciliation); read the user again if you cache profile data |
 | `identity.user.deleted` | 1 | `{ userId, reason }` | The user was anonymized; `reason` is `deleted-by-admin` or `account-removed` (gone at Keycloak). Remove or anonymize any personal data you copied; keep references to the ID |
+| `identity.company.created` | 1 | `{ companyId, createdBy }` | A company was created; `createdBy` is its first member. `tenantId` equals `companyId` |
+| `identity.membership.added` | 1 | `{ userId, via }` | A user became an active member of the company in `tenantId`; `via` is `company-created` (later also `invitation`) |
