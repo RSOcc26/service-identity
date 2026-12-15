@@ -14,9 +14,9 @@ info:
       is never lost and never published for a change that was rolled back.
     - At-least-once: the same event can arrive more than once. Consumers must
       be idempotent and ignore an `id` they have already processed (inbox).
-    - Ordering: per user (the message key is the user ID, so one user's events
-      share a partition) and in the order the changes were made. There is no
-      ordering across users.
+    - Ordering: per message key (the user ID, or the company ID for company
+      events, so their events share a partition) and in the order the changes
+      were made. There is no ordering across keys.
     - Retention: 7 days; a consumer that is down longer must resync through the
       REST API.
 
@@ -88,16 +88,14 @@ operations:
     action: send
     channel:
       $ref: '#/channels/identityEvents'
-    summary: A company (tenant) was created. Planned.
-    x-status: planned
+    summary: A company (tenant) was created.
     messages:
       - $ref: '#/channels/identityEvents/messages/companyCreated'
   publishMembershipAdded:
     action: send
     channel:
       $ref: '#/channels/identityEvents'
-    summary: A user became an active member of a company. Planned.
-    x-status: planned
+    summary: A user became an active member of a company.
     messages:
       - $ref: '#/channels/identityEvents/messages/membershipAdded'
   publishMembershipRemoved:
@@ -169,8 +167,7 @@ components:
     CompanyCreated:
       name: identity.company.created
       title: Company created
-      summary: A company (tenant) was created. Planned.
-      x-status: planned
+      summary: A company (tenant) was created; the creator is its first member.
       description: Access sets up the company's application registry and default roles. `tenantId` equals `data.companyId`.
       payload:
         $ref: '#/components/schemas/CompanyCreated'
@@ -183,8 +180,7 @@ components:
     MembershipAdded:
       name: identity.membership.added
       title: Membership added
-      summary: A user became an active member of a company. Planned.
-      x-status: planned
+      summary: A user became an active member of a company.
       description: Access may assign default roles; the gateway clears its membership cache for this user and company.
       payload:
         $ref: '#/components/schemas/MembershipAdded'
