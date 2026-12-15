@@ -41,6 +41,21 @@ and the project uses [Semantic Versioning](https://semver.org/).
   `GET /v1/me/companies`, and `GET`/`PATCH /v1/company` for the company in the
   context's `tid`; any active member may rename it until Access defines roles.
   Publishes `identity.company.created` and `identity.membership.added`.
+- Members and in-app invitations: `GET /v1/memberships`, `PATCH`/`DELETE
+  /v1/memberships/{userId}` (role change and removal by admins, leaving by
+  anyone; a company always keeps an admin), `GET`/`POST /v1/invitations`,
+  `DELETE /v1/invitations/{id}`, and for the invitee `GET /v1/me/invitations`,
+  `POST /v1/me/invitations/{id}/accept`, `DELETE /v1/me/invitations/{id}`.
+  Only existing users can be invited; no email is sent.
+- Migration `memberships-invitations`: `memberships.role` (`admin` | `member`;
+  existing members become admins, a company's creator is its admin) and the
+  `invitations` table with row-level security.
+- `identity.membership.removed` when a member is removed or leaves, and for
+  each company when a user is deleted; `identity.membership.added` with
+  `via: invitation`.
+- Deleting a company's last admin makes its longest-standing member admin;
+  deleting its last member deactivates the company (`companies.status`),
+  revokes its pending invitations and publishes `identity.company.deactivated`.
 - `GET /v1/internal/memberships/check` for the gateway: `{ active }`, also for
   unknown users and companies.
 

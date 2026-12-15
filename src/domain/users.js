@@ -3,6 +3,7 @@ import {
   upsertUser, findById, findBySubject, findActiveByEmail, listUsers, updateProfile, anonymizeUser,
   deactivateMemberships, EmailTakenError,
 } from '../data/users.js';
+import { keepAdminOrDeactivate } from '../data/companies.js';
 import { enqueueEvent, enqueueIdpTask } from '../data/outbox.js';
 import { IdpConflictError, IdpNoEmailError, IdpNotFoundError } from '../idp/keycloak.js';
 
@@ -31,10 +32,20 @@ export const createUserService = ({ db, idp, logger }) => {
   const deleteLocally = async (user, { correlationId, reason, deleteAccount }) => withTransaction(db, async (client) => {
     const deleted = await anonymizeUser(client, user.id);
     if (!deleted) return null;
-    await deactivateMemberships(client, user.id);
+    const tenants = await deactivateMemberships(client, user.id);
     await enqueueEvent(client, {
       type: 'identity.user.deleted', key: user.id, data: { userId: user.id, reason }, correlationId,
     });
+    for (const tenantId of tenants) {
+      await enqueueEvent(client, {
+        type: 'identity.membership.removed', key: user.id, tenantId, data: { userId: user.id, reason: 'user-deleted' }, correlationId,
+      });
+      if (await keepAdminOrDeactivate(client, tenantId) === 'deactivated') {
+        await enqueueEvent(client, {
+          type: 'identity.company.deactivated', key: tenantId, tenantId, data: { companyId: tenantId, reason: 'no-members' }, correlationId,
+        });
+      }
+    }
     if (deleteAccount) {
       await enqueueIdpTask(client, { action: 'delete-account', externalSubject: user.externalSubject });
     }

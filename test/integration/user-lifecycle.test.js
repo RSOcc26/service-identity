@@ -76,7 +76,7 @@ test('memberships are deactivated in every company within row-level security', a
     await q('INSERT INTO memberships (tenant_id, user_id) VALUES ($1, $2)', [tenant, user.id]);
   }
   await ctx();
-  assert.equal(await deactivateMemberships(db, user.id), 2);
+  assert.deepEqual((await deactivateMemberships(db, user.id)).sort(), [a, b].sort());
   await ctx('', user.id);
   const rows = await q('SELECT status FROM memberships WHERE user_id = $1', [user.id]);
   assert.deepEqual(rows.map((r) => r.status), ['inactive', 'inactive']);

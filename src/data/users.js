@@ -41,6 +41,13 @@ export const upsertUser = async (db, { sub, email, name, givenName, familyName, 
   }
 };
 
+// Refuses a deleted user; FOR SHARE makes a concurrent deletion wait, so it then sees
+// (and deactivates) a membership this transaction adds
+export const lockActiveUser = async (client, id) => {
+  const { rows } = await client.query("SELECT 1 FROM users WHERE id = $1 AND status = 'active' FOR SHARE", [id]);
+  if (!rows.length) throw new UserDeletedError('The account was deleted');
+};
+
 export const findById = async (db, id) =>
   (await db.query(`SELECT ${COLUMNS} FROM users WHERE id = $1`, [id])).rows[0] ?? null;
 
@@ -104,9 +111,9 @@ export const anonymizeUser = async (client, id) => (await client.query(
   [id],
 )).rows[0] ?? null;
 
-// Deactivates the user's memberships in every company. RLS allows the runtime
-// role one tenant at a time, so each membership is changed in its own tenant
-// context instead of bypassing row-level security.
+// Deactivates the user's memberships in every company; returns those company IDs.
+// RLS allows the runtime role one tenant at a time, so each membership is
+// changed in its own tenant context instead of bypassing row-level security.
 export const deactivateMemberships = async (client, userId) => {
   await setContext(client, { userId });
   const { rows } = await client.query(
@@ -121,7 +128,7 @@ export const deactivateMemberships = async (client, userId) => {
     );
   }
   await setContext(client, {});
-  return rows.length;
+  return rows.map((r) => r.tenant_id);
 };
 
 // Public representation (no internal subject)

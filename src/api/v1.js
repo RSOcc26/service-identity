@@ -9,7 +9,7 @@ const name = { type: 'string', minLength: 1, maxLength: 100, pattern: '\\S' };
 const companyBody = { type: 'object', additionalProperties: false, properties: { name: { ...name, maxLength: 200 } } };
 
 // Version 1 API routes; every route requires the gateway's tenant context
-export const v1 = async (app, { verifyToken, users, companies }) => {
+export const v1 = async (app, { verifyToken, users, companies, members }) => {
   app.addHook('onRequest', async (req, reply) => {
     try {
       req.claims = await verifyToken(req.headers.authorization?.replace(/^Bearer /, ''));
@@ -116,6 +116,64 @@ export const v1 = async (app, { verifyToken, users, companies }) => {
 
     member.patch('/company', { schema: { body: { ...companyBody, minProperties: 1 } } },
       async (req) => companies.update(req.claims.tid, req.body));
+
+    // Members and invitations of the current company (tid); the service checks the admin role
+    const actor = (req) => ({ actorId: req.claims.sub, correlationId: req.claims.rid });
+    // :userId is lower-cased, so another spelling of your own ID still counts as you (leaving, not removing)
+    const memberParams = { schema: { params: { type: 'object', properties: { userId: uuid } } } };
+    const idParams = { schema: { params: { type: 'object', properties: { id: uuid } } } };
+
+    member.get('/memberships', {
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            status: { enum: ['active', 'inactive', 'all'], default: 'active' },
+            limit: { type: 'integer', minimum: 1, maximum: 100, default: 25 },
+            offset: { type: 'integer', minimum: 0, default: 0 },
+          },
+        },
+      },
+    }, async (req) => members.list(req.claims.tid, req.query));
+
+    member.patch('/memberships/:userId', {
+      schema: {
+        ...memberParams.schema,
+        body: { type: 'object', additionalProperties: false, required: ['role'], properties: { role: { enum: ['admin', 'member'] } } },
+      },
+    }, async (req) => members.setRole(req.claims.tid, req.params.userId.toLowerCase(), req.body.role, actor(req)));
+
+    member.delete('/memberships/:userId', memberParams, async (req, reply) => {
+      await members.remove(req.claims.tid, req.params.userId.toLowerCase(), actor(req));
+      return reply.code(204).send();
+    });
+
+    member.get('/invitations', async (req) => members.invitations(req.claims.tid, actor(req)));
+
+    member.post('/invitations', {
+      schema: {
+        body: {
+          type: 'object', additionalProperties: false, required: ['email'], properties: { email: { type: 'string', format: 'email', maxLength: 254 } },
+        },
+      },
+    }, async (req, reply) => reply.code(201).send(await members.invite(req.claims.tid, req.body.email, actor(req))));
+
+    member.delete('/invitations/:id', idParams, async (req, reply) => {
+      await members.revoke(req.claims.tid, req.params.id, actor(req));
+      return reply.code(204).send();
+    });
+
+    // Invitations to the signed-in user, from any company (no tid)
+    member.get('/me/invitations', async (req) => members.myInvitations(req.claims.sub));
+
+    member.post('/me/invitations/:id/accept', idParams,
+      async (req) => members.accept(req.claims.sub, req.params.id, actor(req)));
+
+    member.delete('/me/invitations/:id', idParams, async (req, reply) => {
+      await members.decline(req.claims.sub, req.params.id);
+      return reply.code(204).send();
+    });
   });
 
   // Gateway-only: is the user an active member of the company? "No" is a 200 too, so it can be cached

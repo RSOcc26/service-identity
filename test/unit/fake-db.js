@@ -6,9 +6,12 @@ export const fakeDb = (handlers = []) => {
     const text = sql.replace(/\s+/g, ' ').trim();
     log.push({ sql: text, params });
     for (const [pattern, respond] of handlers) {
-      if (pattern.test(text)) return { rows: (await respond(params, text)) ?? [] };
+      if (pattern.test(text)) {
+        const rows = (await respond(params, text)) ?? [];
+        return { rows, rowCount: rows.length };
+      }
     }
-    return { rows: [] };
+    return { rows: [], rowCount: 0 };
   };
   return {
     log,

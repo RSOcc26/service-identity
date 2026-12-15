@@ -8,9 +8,9 @@ See the [architecture](https://github.com/RSOcc26/.github/blob/main/docs/archite
 [RSOcc26 organization](https://github.com/RSOcc26) for the other services.
 
 > **Status:** first slice. Implemented: `/v1/me`, platform-admin user
-> administration, companies and the gateway's membership check, the Keycloak
-> Admin API adapter, outbox relay, Keycloak task worker and reconciliation.
-> Managing memberships and invitations is not built yet (marked planned below).
+> administration, companies, members with an interim admin/member role,
+> in-app invitations of existing users, the gateway's membership check, the
+> Keycloak Admin API adapter, outbox relay, Keycloak task worker and reconciliation.
 
 ## Responsibilities
 
@@ -95,8 +95,8 @@ Admin users, Companies and the internal lookups; the rest is planned:
 | Subject lookup | `/v1/internal/users/by-subject/{sub}` | Internal, for the gateway: resolve the OIDC subject to a user (**implemented**) |
 | Users | `/v1/users` | Read and update the current user and users of a company |
 | Companies | `POST /v1/companies`, `GET /v1/me/companies`, `GET`/`PATCH /v1/company` | Create a company (the creator becomes a member), list your companies, read and rename the current company (from `tid`) (**implemented**) |
-| Memberships | `/v1/companies/{companyId}/memberships` | List, add, deactivate members |
-| Invitations | `/v1/companies/{companyId}/invitations` | Invite by e-mail, accept, revoke |
+| Memberships | `/v1/memberships[/{userId}]` | Members of the current company; admins change roles and remove members, anyone can leave (**implemented**) |
+| Invitations | `/v1/invitations[/{id}]`, `/v1/me/invitations[/{id}[/accept]]` | Admins invite existing users by email and revoke; the invitee accepts or declines in the app, no email is sent (**implemented**) |
 | Membership check | `/v1/internal/memberships/check` | Internal, for the gateway: is the user an active member? (**implemented**) |
 
 ## Events
@@ -105,13 +105,9 @@ Published through the transactional outbox to the `identity.events` Kafka
 topic, keyed by aggregate ID. Consumers are idempotent
 ([architecture](https://github.com/RSOcc26/.github/blob/main/docs/architecture.md#5-asynchronous-communication-events)).
 Published now: `identity.user.updated`, `identity.user.deleted`,
-`identity.company.created` and `identity.membership.added` (see
-[docs/events.md](docs/events.md)). Planned:
-
-| Direction | Event | Description |
-|---|---|---|
-| Publishes | `identity.membership.removed` | A membership was deactivated |
-| Publishes | `identity.invitation.accepted` | An invitation was accepted |
+`identity.company.created`, `identity.membership.added` and
+`identity.membership.removed` (see [docs/events.md](docs/events.md)). An
+accepted invitation is the `identity.membership.added` event with `via: invitation`.
 
 ## Configuration
 
